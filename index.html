@@ -172,18 +172,10 @@
     <button class="btn secondary" onclick="goTo('screen-capsules'); renderCapsules();" style="margin-top: -5px;">← Назад</button>
   </section>
 
+  <!-- НОВЫЙ ТАМАГОЧИ 2.0 -->
   <section id="screen-tamagochi" class="screen">
     <h2>Твой стильный двойник</h2>
-    <div class="avatar" id="avatar">👗</div>
-    <div class="level">
-      Уровень: <span id="level-value">1</span>
-      <div class="progress"><div class="progress-fill" id="level-progress" style="width:20%"></div></div>
-    </div>
-    <div class="task">
-      <div class="task-label">Задание дня:</div>
-      <div class="task-text" id="task-text">«Создай монохромный лук»</div>
-    </div>
-    <button class="btn primary" onclick="completeTask()">Выполнить задание</button>
+    <div id="tamagotchi-root" style="width: 100%; max-width: 340px;"></div>
     <button class="btn secondary" onclick="goTo('screen-card')">Карточка стиля →</button>
   </section>
 
@@ -213,7 +205,6 @@
   <!-- СКРЫТЫЙ ИНПУТ ДЛЯ ДОБАВЛЕНИЯ ВЕЩЕЙ В ГАРДЕРОБ -->
   <input type="file" id="wardrobe-upload" accept="image/*" hidden />
 
-  
   <script src="js/app.js"></script>
   <script src="js/photo.js"></script>
   <script src="js/wardrobe.js"></script>
