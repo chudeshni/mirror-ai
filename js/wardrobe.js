@@ -1,10 +1,10 @@
-// --- ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ (IndexedDB) ---
+﻿// --- ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ (IndexedDB) ---
 const DB_NAME = 'MirrorWardrobeDB';
-const DB_VERSION = 2; // 2: гарантирует наличие хранилища capsules у старых пользователей
+const DB_VERSION = 2;
 let db;
-let currentFilter = 'all'; 
-let currentColorFilter = 'all'; 
-let searchQuery = ''; 
+let currentFilter = 'all';
+let currentColorFilter = 'all';
+let searchQuery = '';
 
 const dbRequest = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -27,13 +27,12 @@ dbRequest.onerror = (e) => {
   console.error('Ошибка при открытии IndexedDB', e);
 };
 
-// --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ---
 let currentOccasion = 'work';
-let outfit = { top: null, bottom: null, shoes: null }; 
-let wardrobeItems = []; 
+let outfit = { top: null, bottom: null, shoes: null };
+let wardrobeItems = [];
 
-// --- ФИЛЬТРЫ И ПОИСК ---
 document.addEventListener('DOMContentLoaded', () => {
+  // Фильтр по типу
   const filterBtns = document.querySelectorAll('.filter-btn');
   filterBtns.forEach(btn => {
     btn.addEventListener('click', () => {
@@ -50,22 +49,47 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  const colorFilterBtns = document.querySelectorAll('.color-filter-btn');
-  colorFilterBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      colorFilterBtns.forEach(b => {
-        b.style.background = 'transparent';
-        b.style.color = 'var(--gold)';
+  // Фильтр по цвету (палитра)
+  const colorPalette = document.getElementById('color-palette');
+  if (colorPalette) {
+    const colors = ['black', 'white', 'gray', 'red', 'blue', 'green', 'yellow', 'brown', 'pink', 'purple'];
+    const colorMap = {
+      black: '#1a1a1a', white: '#f5f5f5', gray: '#808080', red: '#e74c3c',
+      blue: '#3498db', green: '#2ecc71', yellow: '#f1c40f', brown: '#8b4513',
+      pink: '#ff69b4', purple: '#9b59b6'
+    };
+    
+    // Кнопка "Все цвета"
+    const allBtn = document.createElement('button');
+    allBtn.className = 'color-filter-btn active';
+    allBtn.dataset.color = 'all';
+    allBtn.textContent = 'Все';
+    allBtn.style.cssText = 'width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); background: #333; color: var(--gold); font-size: 10px; cursor: pointer;';
+    colorPalette.appendChild(allBtn);
+
+    colors.forEach(color => {
+      const btn = document.createElement('button');
+      btn.className = 'color-filter-btn';
+      btn.dataset.color = color;
+      btn.style.cssText = `width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--gold); background: ${colorMap[color]}; cursor: pointer;`;
+      colorPalette.appendChild(btn);
+    });
+
+    colorPalette.addEventListener('click', (e) => {
+      const btn = e.target.closest('.color-filter-btn');
+      if (!btn) return;
+      colorPalette.querySelectorAll('.color-filter-btn').forEach(b => {
         b.classList.remove('active');
+        b.style.transform = 'scale(1)';
       });
-      btn.style.background = 'var(--gold)';
-      btn.style.color = 'var(--graphite)';
       btn.classList.add('active');
+      btn.style.transform = 'scale(1.15)';
       currentColorFilter = btn.dataset.color;
       renderWardrobe();
     });
-  });
+  }
 
+  // Поиск
   const searchInput = document.getElementById('search-input');
   if (searchInput) {
     searchInput.addEventListener('input', (e) => {
@@ -75,7 +99,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-// --- РЕНДЕР ГАРДЕРОБА ---
 function renderWardrobe() {
   const grid = document.getElementById('wardrobe-grid');
   if (!grid || !db) return;
@@ -86,7 +109,7 @@ function renderWardrobe() {
 
   request.onsuccess = () => {
     wardrobeItems = request.result;
-    grid.innerHTML = ''; 
+    grid.innerHTML = '';
 
     if (wardrobeItems.length === 0) {
       grid.innerHTML = '<div style="grid-column: 1 / -1; text-align: center; color: #888; padding: 20px; line-height: 1.5;">Гардероб пока пуст.<br>Загрузи фото образа — ИИ сам найдёт вещи.<br><button class="btn primary" style="margin-top: 14px;" onclick="goTo(\'screen-start\')">📸 Загрузить фото</button></div>';
@@ -100,7 +123,20 @@ function renderWardrobe() {
     }
 
     if (currentColorFilter !== 'all') {
-      filteredItems = filteredItems.filter(item => colorFamily(item.color) === currentColorFilter);
+      filteredItems = filteredItems.filter(item => {
+        const [h1, s1, l1] = rgbToHsl(parseRgb(item.color));
+        const colorFamilyMap = {
+          black: [0, 0, 0], white: [0, 0, 100], gray: [0, 0, 50],
+          red: [0, 100, 50], blue: [240, 100, 50], green: [120, 100, 50],
+          yellow: [60, 100, 50], brown: [30, 100, 30], pink: [330, 100, 50], purple: [270, 100, 50]
+        };
+        const target = colorFamilyMap[currentColorFilter] || [0, 0, 50];
+        let hueDiff = Math.abs(h1 - target[0]);
+        if (hueDiff > 180) hueDiff = 360 - hueDiff;
+        const satDiff = Math.abs(s1 * 100 - target[1]);
+        const lightDiff = Math.abs(l1 * 100 - target[2]);
+        return hueDiff < 30 && satDiff < 40 && lightDiff < 30;
+      });
     }
 
     if (searchQuery) {
@@ -116,7 +152,7 @@ function renderWardrobe() {
       const itemDiv = document.createElement('div');
       itemDiv.className = 'item';
       itemDiv.style.position = 'relative';
-      
+
       if (
         (outfit.top && outfit.top.id === item.id) ||
         (outfit.bottom && outfit.bottom.id === item.id) ||
@@ -124,17 +160,15 @@ function renderWardrobe() {
       ) {
         itemDiv.classList.add('selected');
       }
-      
+
       const img = document.createElement('img');
       img.src = item.image;
       img.style.width = '100%';
       img.style.height = '100%';
       img.style.objectFit = 'cover';
       img.style.borderRadius = '12px';
-      
       itemDiv.appendChild(img);
 
-      // Кнопка удаления
       const delBtn = document.createElement('div');
       delBtn.innerHTML = '×';
       delBtn.className = 'delete-btn';
@@ -144,58 +178,26 @@ function renderWardrobe() {
       };
       itemDiv.appendChild(delBtn);
 
-      // Кнопка поиска
       const searchBtn = document.createElement('button');
       searchBtn.innerHTML = '🔍';
-      searchBtn.style.position = 'absolute';
-      searchBtn.style.bottom = '5px';
-      searchBtn.style.right = '5px';
-      searchBtn.style.background = 'rgba(26, 26, 26, 0.8)';
-      searchBtn.style.border = '1px solid var(--gold)';
-      searchBtn.style.color = 'white';
-      searchBtn.style.borderRadius = '50%';
-      searchBtn.style.width = '28px';
-      searchBtn.style.height = '28px';
-      searchBtn.style.cursor = 'pointer';
-      searchBtn.style.display = 'flex';
-      searchBtn.style.alignItems = 'center';
-      searchBtn.style.justifyContent = 'center';
-      searchBtn.style.fontSize = '12px';
-      searchBtn.style.zIndex = '10';
-      
+      searchBtn.style.cssText = 'position: absolute; bottom: 5px; right: 5px; background: rgba(26, 26, 26, 0.8); border: 1px solid var(--gold); color: white; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; z-index: 10;';
       searchBtn.onclick = (e) => {
-        e.stopPropagation(); 
+        e.stopPropagation();
         searchSimilarItem(item.image);
       };
       itemDiv.appendChild(searchBtn);
 
-      // Кнопка магазина (Где купить?)
       const shopBtn = document.createElement('button');
       shopBtn.innerHTML = '🛒';
-      shopBtn.style.position = 'absolute';
-      shopBtn.style.bottom = '5px';
-      shopBtn.style.left = '5px';
-      shopBtn.style.background = 'rgba(26, 26, 26, 0.8)';
-      shopBtn.style.border = '1px solid var(--gold)';
-      shopBtn.style.color = 'white';
-      shopBtn.style.borderRadius = '50%';
-      shopBtn.style.width = '28px';
-      shopBtn.style.height = '28px';
-      shopBtn.style.cursor = 'pointer';
-      shopBtn.style.display = 'flex';
-      shopBtn.style.alignItems = 'center';
-      shopBtn.style.justifyContent = 'center';
-      shopBtn.style.fontSize = '12px';
-      shopBtn.style.zIndex = '10';
-      
+      shopBtn.style.cssText = 'position: absolute; bottom: 5px; left: 5px; background: rgba(26, 26, 26, 0.8); border: 1px solid var(--gold); color: white; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; z-index: 10;';
       shopBtn.onclick = (e) => {
         e.stopPropagation();
         findShopForItem(item);
       };
       itemDiv.appendChild(shopBtn);
-      
+
       itemDiv.onclick = () => {
-        if (item.type === 'look') {            // сохранённое фото образа — просто показываем
+        if (item.type === 'look') {
           document.getElementById('user-photo').src = item.image;
           goTo('screen-analysis');
           return;
@@ -210,18 +212,6 @@ function renderWardrobe() {
   };
 }
 
-// --- ОЧИСТКА ВСЕГО ГАРДЕРОБА ---
-function clearWardrobe() {
-  if (!confirm('Удалить ВСЕ вещи из гардероба? Капсулы тоже опустеют.')) return;
-  const tx = db.transaction(['items', 'capsules'], 'readwrite');
-  tx.objectStore('items').clear();
-  const cs = tx.objectStore('capsules');
-  cs.getAll().onsuccess = e => e.target.result.forEach(c => { c.items = []; cs.put(c); });
-  outfit = { top: null, bottom: null, shoes: null };
-  tx.oncomplete = () => { renderWardrobe(); updateOutfitSlots(); };
-}
-
-// --- УДАЛЕНИЕ ВЕЩИ ---
 function deleteItem(id) {
   if (!confirm('Точно удалить эту вещь из гардероба?')) return;
   const tx = db.transaction(['items', 'capsules'], 'readwrite');
@@ -235,7 +225,16 @@ function deleteItem(id) {
   tx.oncomplete = () => { renderWardrobe(); updateOutfitSlots(); };
 }
 
-// --- ПОИСК ПОХОЖЕЙ ВЕЩИ (ЯНДЕКС) ---
+function clearWardrobe() {
+  if (!confirm('Удалить ВСЕ вещи из гардероба? Капсулы тоже опустеют.')) return;
+  const tx = db.transaction(['items', 'capsules'], 'readwrite');
+  tx.objectStore('items').clear();
+  const cs = tx.objectStore('capsules');
+  cs.getAll().onsuccess = e => e.target.result.forEach(c => { c.items = []; cs.put(c); });
+  outfit = { top: null, bottom: null, shoes: null };
+  tx.oncomplete = () => { renderWardrobe(); updateOutfitSlots(); };
+}
+
 function searchSimilarItem(imageDataUrl) {
   const link = document.createElement('a');
   link.download = 'mirror-item-search.jpg';
@@ -243,21 +242,13 @@ function searchSimilarItem(imageDataUrl) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-
   setTimeout(() => {
-    const userConfirmed = confirm(
-      'Фото вещи сохранено в загрузки! 📸\n\n' +
-      'Сейчас откроется Яндекс.Картинки. Нажмите на иконку фотоаппарата 📷 и загрузите сохраненное фото, чтобы найти эту вещь или похожие в магазинах.\n\n' +
-      'Нажмите ОК, чтобы продолжить.'
-    );
-    
-    if (userConfirmed) {
+    if (confirm('Фото вещи сохранено в загрузки! 📸\n\nСейчас откроется Яндекс.Картинки. Нажмите на иконку фотоаппарата 📷 и загрузите сохраненное фото, чтобы найти эту вещь или похожие в магазинах.')) {
       window.open('https://yandex.ru/images/', '_blank');
     }
   }, 500);
 }
 
-// --- ПОИСК МАГАЗИНА ДЛЯ ВЕЩИ (ссылки строятся на клиенте, бэкенд не нужен) ---
 function findShopForItem(item) {
   const noun = { top: 'кофта', bottom: 'брюки', shoes: 'обувь' }[item.type] || 'одежда';
   const q = encodeURIComponent((noun + ' ' + colorNameRu(item.color)).trim());
@@ -272,45 +263,22 @@ function findShopForItem(item) {
   if (shops[n - 1]) window.open(shops[n - 1][1], '_blank');
 }
 
-// --- ОБНОВЛЕНИЕ ХОЛСТА ---
 function updateOutfitSlots() {
   const topImg = document.getElementById('canvas-top');
   const bottomImg = document.getElementById('canvas-bottom');
   const shoesImg = document.getElementById('canvas-shoes');
   const hint = document.getElementById('canvas-hint');
-
   let hasItems = false;
 
-  if (outfit.top) {
-    topImg.src = outfit.top.image;
-    topImg.style.display = 'block';
-    hasItems = true;
-  } else {
-    topImg.style.display = 'none';
-  }
-
-  if (outfit.bottom) {
-    bottomImg.src = outfit.bottom.image;
-    bottomImg.style.display = 'block';
-    hasItems = true;
-  } else {
-    bottomImg.style.display = 'none';
-  }
-
-  if (outfit.shoes) {
-    shoesImg.src = outfit.shoes.image;
-    shoesImg.style.display = 'block';
-    hasItems = true;
-  } else {
-    shoesImg.style.display = 'none';
-  }
-
-  if (hint) {
-    hint.style.display = hasItems ? 'none' : 'block';
-  }
+  if (outfit.top) { topImg.src = outfit.top.image; topImg.style.display = 'block'; hasItems = true; }
+  else { topImg.style.display = 'none'; }
+  if (outfit.bottom) { bottomImg.src = outfit.bottom.image; bottomImg.style.display = 'block'; hasItems = true; }
+  else { bottomImg.style.display = 'none'; }
+  if (outfit.shoes) { shoesImg.src = outfit.shoes.image; shoesImg.style.display = 'block'; hasItems = true; }
+  else { shoesImg.style.display = 'none'; }
+  if (hint) hint.style.display = hasItems ? 'none' : 'block';
 }
 
-// --- СМЕНА ПОВОДА ---
 document.querySelectorAll('.chip').forEach(chip => {
   chip.addEventListener('click', () => {
     document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
@@ -319,7 +287,6 @@ document.querySelectorAll('.chip').forEach(chip => {
   });
 });
 
-// --- ОЦЕНКА СОЧЕТАНИЯ ---
 function scoreOutfit(t, b, s) {
   let score = 50, reason = 'Нейтральное сочетание';
   const close = (x, y) => colorDistance(x.color, y.color) < 60;
@@ -333,7 +300,6 @@ function scoreOutfit(t, b, s) {
   return { score: Math.min(95, score), reason };
 }
 
-// --- УМНЫЙ ПОДБОР ЛУКА ---
 function generateSmartOutfit() {
   const pick = type => wardrobeItems.filter(i => i.type === type);
   const tops = pick('top'), bottoms = pick('bottom'), shoes = pick('shoes');
@@ -354,7 +320,6 @@ function generateSmartOutfit() {
   if (typeof tgEvent === 'function') tgEvent('evaluate', { score: best.score });
 }
 
-// --- ОЦЕНКА ---
 function evaluateOutfit() {
   const result = document.getElementById('outfit-result');
   if (!outfit.top || !outfit.bottom || !outfit.shoes) {
@@ -370,7 +335,6 @@ function evaluateOutfit() {
   if (typeof tgEvent === 'function') tgEvent('evaluate', { score });
 }
 
-// --- ДОБАВЛЕНИЕ ВЕЩИ ---
 function addItemToDb(name, type, color, image) {
   const tx = db.transaction(['items'], 'readwrite');
   tx.objectStore('items').add({ name, type, color, image });
@@ -381,7 +345,7 @@ function addFromCamera() {
   const input = document.getElementById('wardrobe-upload');
   input.onchange = (e) => {
     const file = e.target.files[0];
-    input.value = '';                      // чтобы можно было выбрать тот же файл ещё раз
+    input.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = ev => {
@@ -414,38 +378,20 @@ function addFromInternet() {
   img.src = url;
 }
 
-// --- СОХРАНЕНИЕ ОБРАЗА КАК КАРТИНКИ ---
 function saveOutfitToGallery() {
   if (!outfit.top || !outfit.bottom || !outfit.shoes) {
     alert('Сначала собери лук из всех трех вещей (верх, низ, обувь)!');
     return;
   }
-
   const canvas = document.createElement('canvas');
-  canvas.width = 600;
-  canvas.height = 800;
+  canvas.width = 600; canvas.height = 800;
   const ctx = canvas.getContext('2d');
-
-  ctx.fillStyle = '#1A1A1A';
-  ctx.fillRect(0, 0, 600, 800);
-
-  ctx.strokeStyle = '#C9A96E';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(20, 20, 560, 760);
-
-  ctx.fillStyle = '#C9A96E';
-  ctx.font = 'bold 36px serif';
-  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1A1A1A'; ctx.fillRect(0, 0, 600, 800);
+  ctx.strokeStyle = '#C9A96E'; ctx.lineWidth = 4; ctx.strokeRect(20, 20, 560, 760);
+  ctx.fillStyle = '#C9A96E'; ctx.font = 'bold 36px serif'; ctx.textAlign = 'center';
   ctx.fillText('МОЙ ОБРАЗ', 300, 80);
-
-  const imgTop = new Image();
-  const imgBottom = new Image();
-  const imgShoes = new Image();
-
-  imgTop.src = outfit.top.image;
-  imgBottom.src = outfit.bottom.image;
-  imgShoes.src = outfit.shoes.image;
-
+  const imgTop = new Image(), imgBottom = new Image(), imgShoes = new Image();
+  imgTop.src = outfit.top.image; imgBottom.src = outfit.bottom.image; imgShoes.src = outfit.shoes.image;
   let loadedCount = 0;
   const onImageLoad = () => {
     loadedCount++;
@@ -454,31 +400,23 @@ function saveOutfitToGallery() {
       fit(imgTop, 150, 120, 300, 200);
       fit(imgBottom, 150, 340, 300, 200);
       fit(imgShoes, 200, 560, 200, 150);
-
-      ctx.fillStyle = '#F5F0E8';
-      ctx.font = '18px sans-serif';
+      ctx.fillStyle = '#F5F0E8'; ctx.font = '18px sans-serif';
       ctx.fillText('MIRROR AI — Твой стиль. Твои правила.', 300, 760);
-
       const link = document.createElement('a');
       link.download = 'my-outfit.png';
       link.href = canvas.toDataURL('image/png');
       link.click();
       if (typeof tgEvent === 'function') tgEvent('save');
-      
       alert('Образ сохранен в галерею!');
     }
   };
-
-  imgTop.onload = onImageLoad;
-  imgBottom.onload = onImageLoad;
-  imgShoes.onload = onImageLoad;
+  imgTop.onload = onImageLoad; imgBottom.onload = onImageLoad; imgShoes.onload = onImageLoad;
   [imgTop, imgBottom, imgShoes].forEach(i => i.onerror = () => alert('Не удалось собрать картинку.'));
 }
-// --- ПОДБОР ЛУКА: ИДЕИ ИЗ ИНТЕРНЕТА ---
+
 const OCCASION_RU = { work: 'на работу', date: 'на свидание', party: 'на вечеринку' };
 const GENERIC_NAMES = ['Моя вещь', 'Вещь из интернета', 'Мой образ', 'Верх', 'Низ', 'Обувь'];
 
-// Запрос строится из повода и вещей: сначала из выбранных в луке, иначе из последних добавленных
 function buildOutfitQuery() {
   const all = typeof wardrobeItems !== 'undefined' ? wardrobeItems : [];
   const picked = ['top', 'bottom', 'shoes'].map(k => outfit[k]).filter(Boolean);
@@ -512,7 +450,6 @@ function findOutfitIdeas() {
     </div>`;
   document.body.appendChild(m);
   m.querySelector('#ideas-query').value = buildOutfitQuery();
-
   const engines = {
     pin: q => `https://www.pinterest.com/search/pins/?q=${q}`,
     g: q => `https://www.google.com/search?tbm=isch&q=${q}`,
