@@ -40,26 +40,98 @@ function loadPhoto(event) {
 }
 
 // --- АНАЛИЗ ФОТО ---
-const RU_ITEMS = [['t-shirt','Футболка'],['sweatshirt','Свитшот'],['jersey','Джемпер/футболка'],['jean','Джинсы'],['denim','Джинсы'],
+const RU_ITEMS = [['trench coat','Тренч'],['windsor tie','Галстук'],['bow tie','Галстук'],['cloak','Накидка'],['poncho','Накидка'],['clog','Сабо'],['pajama','Брюки'],['t-shirt','Футболка'],['sweatshirt','Свитшот'],['jersey','Джемпер/футболка'],['jean','Джинсы'],['denim','Джинсы'],
   ['suit','Костюм'],['sneaker','Кроссовки'],['running shoe','Кроссовки'],['boot','Ботинки'],['loafer','Лоферы'],['sandal','Сандалии'],
   ['coat','Пальто'],['jacket','Куртка'],['blazer','Блейзер'],['dress','Платье'],['gown','Платье'],['skirt','Юбка'],['blouse','Блузка'],
   ['shirt','Рубашка'],['trouser','Брюки'],['pants','Брюки'],['short','Шорты'],['cardigan','Кардиган'],['pullover','Пуловер'],
   ['vest','Жилет'],['scarf','Шарф'],['belt','Ремень']];
+
+
+// --- ИИ В БРАУЗЕРЕ (MobileNet): бесплатно, фото не покидает устройство ---
+let _modelPromise = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('не загрузился ' + src.split('/').pop())); document.head.appendChild(s); });
+}
+function getModel() {
+  if (!_modelPromise) {
+    _modelPromise = (async () => {
+      await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.11.0/dist/tf.min.js');
+      await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.0/dist/mobilenet.min.js');
+      return mobilenet.load({ version: 1, alpha: 1.0 });
+    })();
+    _modelPromise.catch(() => { _modelPromise = null; });
+  }
+  return _modelPromise;
+}
 
 function extractItems(preds) {
   const found = [];
   if (!Array.isArray(preds)) return found;
   preds.forEach(p => {
     const hit = RU_ITEMS.find(([k]) => String(p.label || '').toLowerCase().includes(k));
-    if (hit && (p.score || 0) > 0.05 && !found.includes(hit[1])) found.push(hit[1]);
+    if (hit && (p.score || 0) > 0.02 && !found.includes(hit[1])) found.push(hit[1]);
   });
   return found;
+}
+
+
+// --- АВТО-ДОБАВЛЕНИЕ ВЕЩЕЙ В ГАРДЕРОБ: верх / низ / обувь ---
+const SHOE_KEYS = ['sneaker', 'running shoe', 'boot', 'loafer', 'sandal', 'clog', 'shoe'];
+const BOTTOM_KEYS = ['jean', 'denim', 'trouser', 'pants', 'short', 'skirt', 'pajama'];
+function itemType(key) {
+  return SHOE_KEYS.some(k => key.includes(k)) ? 'shoes' : BOTTOM_KEYS.some(k => key.includes(k)) ? 'bottom' : 'top';
+}
+
+// вырезает зону фото (доли высоты y0..y1, центральная часть по ширине)
+function cropZone(img, y0, y1, x0 = 0.15, x1 = 0.85) {
+  const sx = img.width * x0, sy = img.height * y0, sw = img.width * (x1 - x0), sh = img.height * (y1 - y0);
+  const k = Math.min(1, 500 / Math.max(sw, sh));
+  const c = document.createElement('canvas');
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  c.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
+// Ищем одежду по всему фото окнами разной высоты: что это — решает ИИ по названию,
+// а где это лежит на фото — по окну, где уверенность выше всего. Полный рост не нужен.
+async function autoAddItems(img, model) {
+  if (typeof db === 'undefined' || !db) return [];
+  const wins = [[0, 1], [0.75, 1], [0.5, 0.75]];
+  [0.4, 0.6].forEach(h => { for (let y = 0; y + h <= 1.001; y += 0.2) wins.push([y, y + h]); });
+
+  const best = {};                                   // название -> лучшее окно
+  for (const [y0, y1] of wins) {
+    const preds = await model.classify(cropZone(img, y0, y1, 0.05, 0.95), 8);
+    for (const p of preds) {
+      const hit = RU_ITEMS.find(([k]) => p.className.toLowerCase().includes(k));
+      if (!hit || p.probability < 0.04) continue;
+      if (!best[hit[1]] || p.probability > best[hit[1]].p) best[hit[1]] = { type: itemType(hit[0]), p: p.probability, y0, y1 };
+    }
+  }
+
+  const items = Object.entries(best).map(([name, v]) => ({ name, ...v }));
+  if (best['Костюм'] && !items.some(i => i.type === 'bottom')) {   // костюм = пиджак + брюки
+    const s = best['Костюм'];
+    items.push({ name: 'Брюки (из костюма)', type: 'bottom', p: s.p, y0: (s.y0 + s.y1) / 2, y1: s.y1 });
+  }
+  items.sort((a, b) => b.p - a.p);
+
+  const count = { top: 0, bottom: 0, shoes: 0 }, added = [];
+  for (const it of items) {
+    if (count[it.type] >= 2) continue;               // не больше двух вещей каждого типа
+    count[it.type]++;
+    const color = getAverageColor(cropZone(img, it.y0, it.y1, 0.3, 0.7)), cn = colorNameRu(color);
+    const label = it.name + (cn ? ' · ' + cn : '');
+    addItemToDb(label, it.type, color, cropZone(img, it.y0, it.y1, 0.05, 0.95).toDataURL('image/jpeg', 0.85));
+    added.push(label);
+  }
+  return added;
 }
 
 function harmonyFromPhoto(img) {
   const c = document.createElement('canvas'); c.width = c.height = 100;
   const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 100, 100);
-  const avg = d => { let r = 0, g = 0, b = 0; const n = d.length / 4; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; } return `rgb(${r/n},${g/n},${b/n})`; };
+  const avg = d => { let r = 0, g = 0, b = 0; const n = d.length / 4; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i+1]; b += d[i+2]; } return `rgb(${Math.round(r/n)},${Math.round(g/n)},${Math.round(b/n)})`; };
   const diff = colorDistance(avg(ctx.getImageData(0, 0, 100, 50).data), avg(ctx.getImageData(0, 50, 100, 50).data));
   return Math.round(Math.max(40, Math.min(95, 100 - Math.abs(diff - 70) / 3)));
 }
@@ -78,23 +150,24 @@ async function applyPhoto(dataUrl) {
   updateAnalysis(score);
   window.currentOutfitData = { image: shrinkImage(img, 800, 0.8), type: 'look', color: getAverageColor(img), name: 'Мой образ' };
 
-  let found = [], failed = false;
+  let found = [], failed = false, errMsg = '', model = null, added = [];
   try {
-    const ctrl = new AbortController(); const timer = setTimeout(() => ctrl.abort(), 25000);
-    const r = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ imageBase64: small }), signal: ctrl.signal });
-    clearTimeout(timer);
-    const data = await r.json();
-    if (!r.ok || data.error) throw new Error(data.error || ('HTTP ' + r.status));
-    found = extractItems(data.predictions);
-  } catch (e) { console.error('Ошибка анализа:', e); failed = true; }
+    tips.innerHTML = '<li class="tip warn" style="text-align:center;">🧠 Загружаю ИИ-модель (первый раз ~16 МБ)...</li>';
+    model = await getModel();
+    const preds = (await model.classify(img, 10)).map(p => ({ label: p.className, score: p.probability }));
+    found = extractItems(preds);
+  } catch (e) { console.error('Ошибка анализа:', e); failed = true; errMsg = e.message || String(e); }
 
-  const text = failed ? 'ИИ-сервер сейчас недоступен — показана только оценка по цветам.'
+  if (model && found.length) {
+    try { added = await autoAddItems(img, model); } catch (e) { console.error('Авто-добавление:', e); }
+  }
+
+  const text = failed ? `Не удалось запустить ИИ в браузере (${errMsg}) — показана только оценка по цветам.`
     : found.length ? 'ИИ видит: ' + found.join(', ') : 'ИИ не смог точно распознать одежду на фото.';
   tips.innerHTML = `
     <li class="tip good" style="background:#2a2a2a;font-weight:bold;color:var(--gold);">🤖 ${text}</li>
     <li class="tip warn">→ Оценка гармонии считается по контрасту верха и низа фото.</li>
-    <li class="tip plus">+ Чтобы добавить вещи в гардероб, используй кнопки в гардеробе.</li>`;
+    <li class="tip plus">${added.length ? '➕ Добавлено в гардероб: ' + added.join(', ') + '. Если что-то определилось неточно — удали вещь (✕) в гардеробе.' : '+ Вещи не добавлены: на фото не нашлось одежды.'}</li>`;
 }
 
 function updateAnalysis(score) {
